@@ -6,14 +6,16 @@
 *     return {
 *         { name = 'Main', x = 760, y = 940, columns = 10, size = 44, key_text = 10, label_text = 11,
 *           conditions = { { kind = 'tp', op = '>=', value = 1000 } },
-*           slots = { { key = '1', jobs = { PLD_WAR = { label = 'Holy' }, NIN_WAR = { recasts = {} } } },
+*           slots = { { key = '1', profiles = { ALL = { label = 'Holy' }, NIN_WAR = { recasts = {} } } },
 *                     { key = 'G' }, {} } },
 *     }
 *
 * A slot points at a key, and shows only on jobs that key is bound for. Its
 * label and recasts are taken from what the key runs for the current job,
-* unless the slot sets them for that job/subjob under jobs: a label left out
-* means that, and so do recasts left out. recasts = {} shows none.
+* unless the slot sets them under profiles for the profile that binding comes
+* from (ALL, PLD, SUB_WAR, PLD_WAR, as the profile files are named): set with
+* a Global binding, they show on every job that runs it. A label left out
+* means the key's own, and so do recasts left out. recasts = {} shows none.
 *
 * The slots are #slots; columns of them make a row. x and y are the bar's top
 * left in screen pixels; size is a slot's side, and key_text and label_text the
@@ -42,6 +44,7 @@ local bars = {};
 local dirty = false;
 local unreadable = nil; -- a file that couldn't be read is never written over
 local retry_at = 0;
+local migrated = false; -- a slot's settings were read by job (jobs =): to be saved by profile
 
 local function num(v, lo, hi, fallback)
     v = tonumber(v);
@@ -70,22 +73,56 @@ local function clean_recasts(list)
     return out;
 end
 
--- A slot's label and recasts for each job/subjob ('PLD_WAR'), those that set something
-local function clean_jobs(jobs)
-    if type(jobs) ~= 'table' then
+-- A slot's label and recasts by name ('ALL', 'PLD', 'SUB_WAR', 'PLD_WAR'),
+-- those that set something
+local function clean_settings(t)
+    if type(t) ~= 'table' then
         return nil;
     end
     local out = nil;
-    for job, own in pairs(jobs) do
-        if type(job) == 'string' and job:match('^%u+_%u+$') and type(own) == 'table' then
+    for id, own in pairs(t) do
+        if type(id) == 'string' and (id:match('^%u+$') or id:match('^%u+_%u+$')) and type(own) == 'table' then
             local entry = {
                 label = (text(own.label) and own.label ~= '') and own.label or nil,
                 recasts = clean_recasts(own.recasts),
             };
             if entry.label or entry.recasts then
                 out = out or {};
-                out[job] = entry;
+                out[id] = entry;
             end
+        end
+    end
+    return out;
+end
+
+-- A slot's settings were once kept by job/subjob (jobs = { PLD_WAR = ... }), so
+-- a label set on one job didn't follow its binding to the others. Each moves to the
+-- profile whose binding the key ran on that job, or with none, to the job's
+-- own profile. Where jobs ran the same binding, the first job alphabetically
+-- wins, for the label and the recasts apart.
+local function from_jobs(key, jobs)
+    local by_job = clean_settings(jobs);
+    local names = {};
+    for job in pairs(by_job or {}) do
+        if job:match('^%u+_%u+$') then
+            names[#names + 1] = job;
+        end
+    end
+    table.sort(names);
+    local out = nil;
+    for _, job in ipairs(names) do
+        local main, sub = job:match('^(%u+)_(%u+)$');
+        local scopes = profiles.scopes(main, sub ~= 'NON' and sub or nil);
+        local scope = (key and profiles.source(scopes, key)) or scopes[#scopes - 1]; -- the last before Global
+        local own = by_job[job];
+        out = out or {};
+        local into = out[scope.id] or {};
+        out[scope.id] = into;
+        if into.label == nil then
+            into.label = own.label;
+        end
+        if into.recasts == nil then
+            into.recasts = own.recasts;
         end
     end
     return out;
@@ -98,7 +135,13 @@ local function clean_slot(s)
     end
     local chord = text(s.key) and profiles.parse_chord(s.key:match('^%s*(.-)%s*$'));
     slot.key = chord and chord.id or nil;
-    slot.jobs = clean_jobs(s.jobs); -- (2.1's first label and recasts, for every job, are left behind)
+    -- (2.1's first label and recasts, for every job, are left behind)
+    if s.profiles ~= nil then
+        slot.profiles = clean_settings(s.profiles);
+    elseif type(s.jobs) == 'table' then
+        slot.profiles = from_jobs(slot.key, s.jobs);
+        migrated = true;
+    end
     return slot;
 end
 
@@ -132,7 +175,7 @@ end
 -- Read the file. False and why when it couldn't be: the bars are then empty,
 -- and the file is left alone until it reads.
 function hotbars.load()
-    bars, dirty, unreadable, hotbars.error = {}, false, nil, nil;
+    bars, dirty, unreadable, hotbars.error, migrated = {}, false, nil, nil, false;
     local file = io.open(hotbars.path, 'r');
     if not file then
         return true; -- none yet
@@ -155,6 +198,7 @@ function hotbars.load()
     for _, b in ipairs(data) do
         bars[#bars + 1] = clean_bar(b, #bars + 1);
     end
+    dirty = migrated; -- write the moved settings once, while the profiles they were moved by still hold
     return true;
 end
 
@@ -164,7 +208,7 @@ hotbars.reload = hotbars.load;
 
 -- Keys in this order, the rest sorted after them
 local ORDER = { name = 1, x = 2, y = 3, columns = 4, size = 5, key_text = 6, label_text = 7, key = 8, label = 9,
-    kind = 10, op = 11, value = 12, is = 13, id = 14, conditions = 20, slots = 21, recasts = 22, jobs = 23 };
+    kind = 10, op = 11, value = 12, is = 13, id = 14, conditions = 20, slots = 21, recasts = 22, profiles = 23 };
 
 local function scalar(v)
     if type(v) == 'string' then
@@ -270,29 +314,30 @@ function hotbars.job_label(job)
     return job and (job:gsub('_', '/')) or '';
 end
 
--- A slot's own label and recasts on a job/subjob: { label, recasts }, or nil.
--- With create, made when it isn't there yet.
-function hotbars.for_job(slot, job, create)
-    if not job then
+-- A slot's own label and recasts with a profile's binding of its key ('ALL',
+-- 'PLD_WAR'): { label, recasts }, or nil. With create, made when it isn't
+-- there yet.
+function hotbars.for_profile(slot, id, create)
+    if not id then
         return nil;
     end
-    local own = slot.jobs and slot.jobs[job];
+    local own = slot.profiles and slot.profiles[id];
     if not own and create then
-        slot.jobs = slot.jobs or {};
+        slot.profiles = slot.profiles or {};
         own = {};
-        slot.jobs[job] = own;
+        slot.profiles[id] = own;
     end
     return own;
 end
 
--- Forget a job's settings once they set nothing
-function hotbars.prune(slot, job)
-    local own = slot.jobs and slot.jobs[job];
+-- Forget a profile's settings once they set nothing
+function hotbars.prune(slot, id)
+    local own = slot.profiles and slot.profiles[id];
     if own and own.label == nil and own.recasts == nil then
-        slot.jobs[job] = nil;
+        slot.profiles[id] = nil;
     end
-    if slot.jobs and next(slot.jobs) == nil then
-        slot.jobs = nil;
+    if slot.profiles and next(slot.profiles) == nil then
+        slot.profiles = nil;
     end
 end
 

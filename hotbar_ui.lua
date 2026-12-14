@@ -33,7 +33,7 @@ local BAR_FLAGS = ImGuiWindowFlags_NoTitleBar + ImGuiWindowFlags_NoResize + ImGu
     + ImGuiWindowFlags_NoFocusOnAppearing + ImGuiWindowFlags_NoBringToFrontOnFocus;
 
 local by_id = {};          -- chord id -> { binding, label, recasts }: what each bound key runs now
-local job = nil;           -- the job/subjob now ('PLD_WAR'), whose labels and recasts the slots show
+local job = nil;           -- the job/subjob now ('PLD_WAR')
 local broken = nil;        -- why the bars stopped drawing, until /jb reload
 local drag = nil;          -- { bar, x, y }: the bar being moved and where it was
 local was_cooling, flash_at = {}, {};
@@ -74,7 +74,7 @@ function hotbar_ui.set_bindings(bindings, job_key)
     job = job_key;
 end
 
--- The job/subjob the slots show ('PLD_WAR'), or nil
+-- The job/subjob now ('PLD_WAR'), or nil
 function hotbar_ui.job()
     return job;
 end
@@ -85,10 +85,11 @@ function hotbar_ui.bound(key)
 end
 
 -- A slot as it shows now: what its key runs (or nil), its label, its recasts,
--- and its own settings for this job (or nil)
+-- and its own settings for the profile that binding comes from (or nil). So a
+-- label set with a Global binding shows on every job that inherits it.
 function hotbar_ui.resolve(slot)
     local entry = hotbar_ui.bound(slot.key);
-    local own = hotbars.for_job(slot, job);
+    local own = entry and hotbars.for_profile(slot, entry.binding.scope.id);
     local label = own and own.label or (entry and entry.label) or '';
     local list = own and own.recasts or (entry and entry.recasts) or {};
     return entry, label, list, own;

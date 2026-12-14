@@ -163,6 +163,22 @@ function profiles.scopes(main, sub)
     return scopes;
 end
 
+-- The scope whose binding of a key is in force for those scopes, or nil when
+-- none binds it (or the key is protected)
+function profiles.source(scopes, chord_id)
+    local chord = profiles.parse_chord(chord_id);
+    if not chord or profiles.is_blocked(chord) then
+        return nil;
+    end
+    local found = nil;
+    for _, scope in ipairs(scopes) do
+        if profiles.layer(scope.id)[chord.id] then
+            found = scope;
+        end
+    end
+    return found;
+end
+
 -- The bindings in force for those scopes: one per key, from the highest
 -- priority profile that binds it. Protected keys are left out.
 function profiles.effective(scopes)

@@ -90,9 +90,11 @@ every bar and slot is shown with a tab above the bar: drag the tab to move the b
   The slot runs whatever that key is bound to for your current job, so one bar works for every job. On a job where the
   key isn't bound in any profile that applies (the job/subjob's, the job's, the subjob's or Global), the slot is hidden
   and leaves a gap, so the other keys stay where they are. A bar with no key bound on that job isn't shown at all.
-- **Label**: set for the job/subjob you're on now. Leave it empty to take the name from the key's commands
-  (`/ma Holy <t>` shows *Holy*), or type your own: a label typed on PLD/WAR shows only on PLD/WAR.
-- **Recasts**: also for the job/subjob you're on now. **Auto** takes the recasts of the abilities and spells the key's
+- **Label**: goes with what the key runs. Leave it empty to take the name from the key's commands
+  (`/ma Holy <t>` shows *Holy*), or type your own. It's kept for the profile the key's binding comes from, so it shows
+  on every job that runs that binding: a label typed for a Global binding shows on every job, and one typed for a
+  PLD/WAR binding only on PLD/WAR. A job that binds the key in a profile of its own shows that binding's label instead.
+- **Recasts**: also kept with the key's binding. **Auto** takes the recasts of the abilities and spells the key's
   commands use. Search to pick your own instead (one or several: the slot shows the longest), or pick **None**.
 
 A new bar starts on the keys 1 to 0, the next on Shift+1 to Shift+0.
@@ -183,7 +185,9 @@ Open an issue or pull request on the [GitHub repository](https://github.com/seek
 
 ### Version 2.1
 - Hotbars: rows, columns or grids of your keys on screen, moved by dragging
-- Slots take their label and recasts from what the key runs for the current job, or set their own for each job/subjob
+- Slots take their label and recasts from what the key runs for the current job, or set their own for that binding:
+  set for a Global (or main job, or subjob) binding, they show on every job that runs it. Labels and recasts set per
+  job/subjob in an earlier hotbars.lua move to the profile each job's key was bound from.
 - A slot whose key isn't bound on the current job is hidden
 - Recast countdowns: a fade and the seconds left, for one or more abilities and spells per slot
 - Conditions to show a bar only at times: TP, HP%, MP%, Ctrl/Alt/Shift held, engaged, a buff up or missing
