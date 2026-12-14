@@ -45,7 +45,7 @@ local HINTS = {
 -- The fields' text. Filled from the bar and slot picked when another is picked.
 local buf = { name = { '' }, key = { '' }, label = { '' }, search = { '' } };
 local cond_bufs = setmetatable({}, { __mode = 'k' }); -- condition -> its value field's { text }
-local loaded_bar, loaded_slot, loaded_job = nil, nil, nil;
+local loaded_bar, loaded_slot, loaded_profile = nil, nil, nil;
 local confirm_bar, confirm_until = nil, 0;            -- Delete asks once
 local last_search, last_matches = nil, {};
 
@@ -63,17 +63,22 @@ local function describe(binding)
     return #binding.lines > 1 and (first .. ' ...') or first;
 end
 
-local function sync(bar, slot, job)
+-- profile: the one the slot's key is bound from now ('ALL'), whose label shows
+-- in the field. Typing a key can change it, so the key's own field is only
+-- filled when another slot is picked.
+local function sync(bar, slot, profile)
     if bar ~= loaded_bar then
         buf.name[1] = bar.name;
         loaded_bar = bar;
     end
-    if slot ~= loaded_slot or job ~= loaded_job then
-        local own = hotbars.for_job(slot, job);
+    if slot ~= loaded_slot then
         buf.key[1] = slot.key or '';
-        buf.label[1] = own and own.label or '';
         buf.search[1] = '';
-        loaded_slot, loaded_job = slot, job;
+    end
+    if slot ~= loaded_slot or profile ~= loaded_profile then
+        local own = hotbars.for_profile(slot, profile);
+        buf.label[1] = own and own.label or '';
+        loaded_slot, loaded_profile = slot, profile;
     end
 end
 
@@ -144,9 +149,9 @@ local function wrap(widths, room)
     return lines;
 end
 
--- Give a slot this recast on a job. A slot on auto there starts from the recasts it had.
-local function add_recast(slot, job, rc)
-    local own = hotbars.for_job(slot, job, true);
+-- Give a slot this recast with a profile's binding. A slot on auto there starts from the recasts it had.
+local function add_recast(slot, profile, rc)
+    local own = hotbars.for_profile(slot, profile, true);
     if not own.recasts then
         local _, _, list = hotbar_ui.resolve(slot);
         own.recasts = {};
@@ -163,12 +168,12 @@ local function add_recast(slot, job, rc)
     hotbars.mark_dirty();
 end
 
--- Set a slot's own recasts on a job: a list, {} for none, nil for auto
-local function set_recasts(slot, job, list)
-    local own = hotbars.for_job(slot, job, list ~= nil);
+-- Set a slot's own recasts with a profile's binding: a list, {} for none, nil for auto
+local function set_recasts(slot, profile, list)
+    local own = hotbars.for_profile(slot, profile, list ~= nil);
     if own then
         own.recasts = list;
-        hotbars.prune(slot, job);
+        hotbars.prune(slot, profile);
         hotbars.mark_dirty();
     end
 end
@@ -432,7 +437,8 @@ end
 
 -- The slot's rows. They keep to the slot planned: a row above them may pick
 -- another bar (and no slot) part way through the frame. The label and recasts
--- are the current job/subjob's: each job/subjob has its own.
+-- go with what the key runs now: they're kept for the profile its binding
+-- comes from, and show on every job that runs that binding.
 local function plan_slot(add, bar, width)
     local edit = hotbars.edit;
     local index = edit.slot;
@@ -440,9 +446,12 @@ local function plan_slot(add, bar, width)
     local entry = hotbar_ui.bound(slot.key);
     local job = hotbar_ui.job();
     local job_name = job and hotbars.job_label(job) or nil;
+    local scope = entry and entry.binding.scope;     -- the profile the key is bound from
+    local profile = scope and scope.id;
+    local with = scope and ('the ' .. scope.label .. ' binding'); -- 'the Global binding'
 
     add(S(6) + S(HEAD_H), function (dl, x, y, right)
-        heading(dl, x, y, right, 'SLOT', job_name and ('Label and recasts for ' .. job_name) or nil);
+        heading(dl, x, y, right, 'SLOT', with and ('Label and recasts for ' .. with) or nil);
     end);
 
     -- Which slot, and Clear slot
@@ -461,7 +470,7 @@ local function plan_slot(add, bar, width)
             bar.slots[index] = {};
             hotbars.mark_dirty();
         end
-        style.tip('Empty this slot: its key, and its labels and recasts on every job');
+        style.tip('Empty this slot: its key, and its labels and recasts with every binding');
     end);
 
     -- Key, and what it runs now
@@ -496,35 +505,36 @@ local function plan_slot(add, bar, width)
         end
     end);
 
-    if not job then
+    if not job or not profile then
+        local why = not job and 'Log in to set its label and recasts.'
+            or 'Its label and recasts go with what the key runs: bind the key to set them.';
         add(S(ROW_H), function (dl, x, y, right)
-            note(dl, x + S(LABEL_W), y + S(ROW_H) / 2, 'Labels and recasts are set for each job: log in to set them.',
-                right - x - S(LABEL_W), P.dim);
+            note(dl, x + S(LABEL_W), y + S(ROW_H) / 2, why, right - x - S(LABEL_W), P.dim);
         end);
         return;
     end
 
-    -- Label on this job: empty takes the one from what the key runs
+    -- Label with this binding: empty takes the one from what the key runs
     add(S(ROW_H), function (dl, x, y, right)
         local cy = y + S(ROW_H) / 2;
         row_label(dl, x, cy, 'Label');
         local fx, fw = x + S(LABEL_W), S(200);
         if field('##jb_slot_label', fx, cy, fw, buf.label, 64) then
             local text = trim(buf.label[1]);
-            hotbars.for_job(slot, job, true).label = text ~= '' and text or nil;
-            hotbars.prune(slot, job);
+            hotbars.for_profile(slot, profile, true).label = text ~= '' and text or nil;
+            hotbars.prune(slot, profile);
             hotbars.mark_dirty();
         end
-        local auto = entry and entry.label or '';
+        local auto = entry.label or '';
         placeholder(dl, fx, cy - S(FIELD_H) / 2, buf.label, auto);
-        local own = hotbars.for_job(slot, job);
-        local said = own and own.label and (job_name .. ' only')
-            or auto ~= '' and ('Empty: taken from the key on ' .. job_name) or 'Empty';
+        local own = hotbars.for_profile(slot, profile);
+        local said = own and own.label and ('On every job with ' .. with)
+            or auto ~= '' and 'Empty: taken from what the key runs' or 'Empty';
         note(dl, fx + fw + S(12), cy, said, right - fx - fw - S(12), P.dim);
     end);
 
-    -- Recasts on this job: those picked, or what auto finds
-    local own = hotbars.for_job(slot, job);
+    -- Recasts with this binding: those picked, or what auto finds
+    local own = hotbars.for_profile(slot, profile);
     local picked = own and own.recasts;
     local widths = {};
     for i, rc in ipairs(picked or {}) do
@@ -574,18 +584,18 @@ local function plan_slot(add, bar, width)
         field('##jb_slot_search', fx, cy, fw, buf.search, 64);
         placeholder(dl, fx, cy - S(FIELD_H) / 2, buf.search, 'Add: type an ability or spell');
 
-        local now = hotbars.for_job(slot, job);
+        local now = hotbars.for_profile(slot, profile);
         local list = now and now.recasts;
         local at = fx + fw + S(12);
         if style.chip('##jb_rc_auto', at, cy, 'Auto', list == nil) then
-            set_recasts(slot, job, nil);
+            set_recasts(slot, profile, nil);
         end
-        style.tip('On ' .. job_name .. ', take the recasts from the abilities and spells the key uses');
+        style.tip('With ' .. with .. ', take the recasts from the abilities and spells the key uses');
         at = at + auto_w + S(CHIP_GAP);
         if style.chip('##jb_rc_none', at, cy, 'None', list ~= nil and #list == 0) then
-            set_recasts(slot, job, {});
+            set_recasts(slot, profile, {});
         end
-        style.tip('Show no recast on this slot on ' .. job_name);
+        style.tip('Show no recast on this slot with ' .. with);
     end);
 
     if #found > 0 then
@@ -606,7 +616,7 @@ local function plan_slot(add, bar, width)
                 style.text_right(dl, fx + fw - S(9), cy, rc.kind == 'ja' and 'Ability' or 'Spell', P.dim, font,
                     S(style.SMALL));
                 if clicked then
-                    add_recast(slot, job, rc);
+                    add_recast(slot, profile, rc);
                     buf.search[1] = '';
                 end
             end
@@ -639,7 +649,9 @@ function hotbar_page.plan(width)
         if not edit.slot or edit.slot < 1 or edit.slot > #bar.slots then
             edit.slot = 1;
         end
-        sync(bar, bar.slots[edit.slot], hotbar_ui.job());
+        local slot = bar.slots[edit.slot];
+        local entry = hotbar_ui.bound(slot.key);
+        sync(bar, slot, entry and entry.binding.scope.id);
         plan_bar(add, bar);
         plan_conditions(add, bar, width);
         plan_slot(add, bar, width);

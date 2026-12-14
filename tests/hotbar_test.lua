@@ -283,9 +283,9 @@ do
     eq('names differ', hotbars.list()[3].name, 'Bar 3');
 
     bar.conditions = { { kind = 'tp', op = '>=', value = 1000 }, { kind = 'buff', name = 'Haste', is = false } };
-    bar.slots[2].jobs = {
+    bar.slots[2].profiles = {
         PLD_WAR = { label = 'Holy "quoted"', recasts = { { kind = 'ma', id = 21, name = 'Holy' } } },
-        NIN_WAR = { recasts = {} },
+        ALL = { recasts = {} },
     };
     bar.slots[3].label = 'For every job'; -- the first 2.1's label, for every job: left behind
     bar.key_text, bar.label_text = 14, 18;
@@ -303,12 +303,13 @@ do
     eq('label text read back', bar.label_text, 18);
     eq('conditions read back', #bar.conditions, 2);
     eq('buff missing read back', bar.conditions[2].is, false);
-    eq('job label with quotes read back', bar.slots[2].jobs.PLD_WAR.label, 'Holy "quoted"');
-    eq('job recast read back', bar.slots[2].jobs.PLD_WAR.recasts[1].id, 21);
-    eq('no recasts on another job read back', #bar.slots[2].jobs.NIN_WAR.recasts, 0);
-    eq('no label on that job', bar.slots[2].jobs.NIN_WAR.label, nil);
+    eq('profile label with quotes read back', bar.slots[2].profiles.PLD_WAR.label, 'Holy "quoted"');
+    eq('profile recast read back', bar.slots[2].profiles.PLD_WAR.recasts[1].id, 21);
+    eq('no recasts with Global read back', #bar.slots[2].profiles.ALL.recasts, 0);
+    eq('no label with Global', bar.slots[2].profiles.ALL.label, nil);
     eq('label for every job left behind', bar.slots[3].label, nil);
-    eq('no job settings read back', bar.slots[1].jobs, nil);
+    eq('no profile settings read back', bar.slots[1].profiles, nil);
+    eq('a file in the new shape is not saved again', hotbars.is_dirty(), false);
     eq('empty slots read back', list[3].slots[10] ~= nil, true);
 
     hotbars.set_count(bar, 4);
@@ -345,10 +346,10 @@ do
     write([[return {
         { name = '', x = 'abc', size = 500, columns = 0, key_text = 999, label_text = 'big',
           conditions = { { kind = 'nope' }, { kind = 'tp', value = 99999 } },
-          slots = { { key = '  ^q ', jobs = { ['bad key'] = { label = 'x' }, PLD_WAR = { label = '' }, NIN_WAR = 'junk',
-                                              WHM_BLM = { label = 'Cure' } } },
+          slots = { { key = '  ^q ', profiles = { ['bad key'] = { label = 'x' }, PLD_WAR = { label = '' }, NIN_WAR = 'junk',
+                                                  WHM_BLM = { label = 'Cure' }, ALL = { label = 'Every' } } },
                     'junk',
-                    { jobs = { PLD_WAR = { recasts = { { kind = 'xx', id = 1 }, { kind = 'ja', id = '5' } } } } } } },
+                    { profiles = { PLD_WAR = { recasts = { { kind = 'xx', id = 1 }, { kind = 'ja', id = '5' } } } } } } },
         'not a bar',
     }]]);
     eq('bad file loads', hotbars.load(), true);
@@ -364,13 +365,71 @@ do
     eq('condition value clamped', bar.conditions[1].value, 3000);
     eq('key cleaned', bar.slots[1].key, '^Q');
     eq('junk slot emptied', next(bar.slots[2]), nil);
-    local jobs = {};
-    for job in pairs(bar.slots[1].jobs or {}) do
-        jobs[#jobs + 1] = job;
+    local ids = {};
+    for id in pairs(bar.slots[1].profiles or {}) do
+        ids[#ids + 1] = id;
     end
-    eq('only good job settings kept', table.concat(jobs, ','), 'WHM_BLM');
-    eq('bad recast dropped', #bar.slots[3].jobs.PLD_WAR.recasts, 1);
-    eq('recast id as number', bar.slots[3].jobs.PLD_WAR.recasts[1].id, 5);
+    table.sort(ids);
+    eq('only good profile settings kept', table.concat(ids, ','), 'ALL,WHM_BLM');
+    eq('bad recast dropped', #bar.slots[3].profiles.PLD_WAR.recasts, 1);
+    eq('recast id as number', bar.slots[3].profiles.PLD_WAR.recasts[1].id, 5);
+end
+
+-- Settings once kept by job/subjob move to the profile each job's key was bound from
+do
+    os.execute('mkdir "' .. profiles.dir .. '" 2>nul');
+    profiles.reload();
+    profiles.set('ALL', '1', { '/mss /target [t]', '/mss /up Thunder <t>' });
+    profiles.set('ALL', '4', { '/mss /up Aero <t>' });
+    profiles.set('SAM_WAR', '1', { '/ja Meditate <me>' }); -- Global overrides it
+    profiles.set('SAM_WAR', '2', { '/ja Seigan <me>' });
+    profiles.set('SUB_DNC', 'Q', { '/ja Quickstep <t>' });
+    for _, id in ipairs({ 'ALL', 'SAM_WAR', 'SUB_DNC' }) do
+        check('save profile ' .. id, profiles.save(id));
+    end
+    write([[return {
+        { name = 'Old', slots = {
+            { key = '1', jobs = { SAM_WAR = { label = 'Thunder' }, DRG_SAM = { label = 'Thunder' } } },
+            { key = '2', jobs = { SAM_WAR = { label = 'Seigan' }, DRG_SAM = { label = 'Blizzard' } } },
+            { key = '4', jobs = { WHM_BLM = { label = 'Wind' }, DRG_SAM = { label = 'Aero', recasts = {} },
+                                  SAM_WAR = { recasts = { { kind = 'ja', id = 5, name = 'Provoke' } } } } },
+            { key = 'Q', jobs = { PUP_DNC = { label = 'Quick' } } },
+            { key = 'X', jobs = { SAM_WAR = { label = 'Unbound' }, WAR_NON = { label = 'No sub' } } },
+        } },
+    }]]);
+    eq('old file loads', hotbars.load(), true);
+    local slots = hotbars.list()[1].slots;
+    local function ids(slot)
+        local out = {};
+        for id in pairs(slot.profiles or {}) do
+            out[#out + 1] = id;
+        end
+        table.sort(out);
+        return table.concat(out, ',');
+    end
+    eq('jobs on a Global binding share it, Global overriding the job', ids(slots[1]), 'ALL');
+    eq('Global label moved', slots[1].profiles.ALL.label, 'Thunder');
+    eq('jobs field dropped', slots[1].jobs, nil);
+    eq('a job binding the key itself keeps its own', ids(slots[2]), 'DRG_SAM,SAM_WAR');
+    eq('its own label', slots[2].profiles.SAM_WAR.label, 'Seigan');
+    eq('unbound on the other job: its own profile', slots[2].profiles.DRG_SAM.label, 'Blizzard');
+    eq('first job alphabetically wins the label', slots[3].profiles.ALL.label, 'Aero');
+    eq('first job alphabetically wins the recasts', #slots[3].profiles.ALL.recasts, 0);
+    eq('a subjob profile\'s binding', slots[4].profiles.SUB_DNC.label, 'Quick');
+    eq('unbound: the job/subjob\'s own profile', slots[5].profiles.SAM_WAR.label, 'Unbound');
+    eq('unbound with no subjob: the main job\'s', slots[5].profiles.WAR.label, 'No sub');
+    eq('moved settings to be saved', hotbars.is_dirty(), true);
+
+    check('moved settings saved', hotbars.save());
+    local saved = read();
+    check('saved by profile', saved:find('profiles = {', 1, true) ~= nil);
+    check('saved without jobs', saved:find('jobs', 1, true) == nil);
+    eq('saved file reads back', (hotbars.load()) and hotbars.list()[1].slots[1].profiles.ALL.label, 'Thunder');
+
+    for _, id in ipairs({ 'ALL', 'SAM_WAR', 'SUB_DNC' }) do
+        os.remove(profiles.path(id));
+    end
+    profiles.reload();
 end
 
 -- A file that can't be read is never written over
@@ -438,22 +497,45 @@ do
     eq('key typed', bar.slots[1].key, 'G');
     frame('hover the key note', { hover = '##jb_slot_runs' });
     frame('type a label', { type = { '##jb_slot_label', 'Enmity' } });
-    eq('label typed for the job', bar.slots[1].jobs and bar.slots[1].jobs.PLD_WAR.label, 'Enmity');
+    eq('label typed for the binding\'s profile', bar.slots[1].profiles and bar.slots[1].profiles.PLD_WAR.label, 'Enmity');
     eq('label shows on the job', select(2, hotbar_ui.resolve(bar.slots[1])), 'Enmity');
 
-    -- On another job the slot has the key's label until one is set there
-    hotbar_ui.set_bindings(bindings, hotbars.job_key('NIN', 'WAR'));
+    -- On another job binding the key itself, the slot has the key's label until one is set there
+    local nin = { { id = 'G', key = 'G', lines = { '/ja Provoke <t>' }, scope = { id = 'NIN_WAR', label = 'NIN/WAR' } } };
+    hotbar_ui.set_bindings(nin, hotbars.job_key('NIN', 'WAR'));
     frame('another job');
-    eq('another job takes the key\'s label', select(2, hotbar_ui.resolve(bar.slots[1])), 'Flash');
+    eq('another binding takes the key\'s label', select(2, hotbar_ui.resolve(bar.slots[1])), 'Provoke');
     frame('label on another job', { type = { '##jb_slot_label', 'Nin' } });
-    eq('another job\'s label', bar.slots[1].jobs.NIN_WAR.label, 'Nin');
-    eq('first job\'s label kept', bar.slots[1].jobs.PLD_WAR.label, 'Enmity');
+    eq('another binding\'s label', bar.slots[1].profiles.NIN_WAR.label, 'Nin');
+    eq('first binding\'s label kept', bar.slots[1].profiles.PLD_WAR.label, 'Enmity');
     frame('clear it there', { type = { '##jb_slot_label', '' } });
-    eq('cleared job forgotten', bar.slots[1].jobs.NIN_WAR, nil);
+    eq('cleared binding forgotten', bar.slots[1].profiles.NIN_WAR, nil);
+
+    -- A label set with a Global binding shows on every job that inherits it
+    local global = { { id = 'G', key = 'G', lines = { '/mss /target [t]', '/mss /up Thunder <t>' },
+        scope = { id = 'ALL', label = 'Global' } } };
+    hotbar_ui.set_bindings(global, hotbars.job_key('SAM', 'WAR'));
+    frame('a Global binding');
+    frame('label the Global binding', { type = { '##jb_slot_label', 'Thunder' } });
+    eq('kept for Global', bar.slots[1].profiles.ALL.label, 'Thunder');
+    hotbar_ui.set_bindings(global, hotbars.job_key('SAM', 'THF'));
+    frame('another job inheriting it');
+    eq('an inherited Global binding has its label', select(2, hotbar_ui.resolve(bar.slots[1])), 'Thunder');
+    hotbar_ui.set_bindings(nin, hotbars.job_key('NIN', 'WAR'));
+    eq('not on a job binding the key itself', select(2, hotbar_ui.resolve(bar.slots[1])), 'Provoke');
+    hotbar_ui.set_bindings(global, hotbars.job_key('SAM', 'THF'));
+    frame('back on the Global binding');
+    frame('clear the Global label', { type = { '##jb_slot_label', '' } });
+    eq('Global label forgotten', bar.slots[1].profiles.ALL, nil);
+
+    -- A key not bound on this job: nothing to set a label for
+    hotbar_ui.set_bindings({}, hotbars.job_key('WHM', 'BLM'));
+    frame('unbound key');
+    eq('no recasts row for an unbound key', seen['##jb_rc_auto'], nil);
     hotbar_ui.set_bindings(bindings, hotbars.job_key('PLD', 'WAR'));
 
     frame('clear the label', { type = { '##jb_slot_label', '  ' } });
-    eq('label back to auto, nothing left', bar.slots[1].jobs, nil);
+    eq('label back to auto, nothing left', bar.slots[1].profiles, nil);
 
     -- Before a job is known, labels and recasts can't be set
     hotbar_ui.set_bindings(bindings, nil);
@@ -480,7 +562,7 @@ do
     frame('search shows matches', { hover = '##jb_match_1' });
     frame('pick a match', { click = '##jb_match_1' });
     local function picked()
-        return bar.slots[1].jobs and bar.slots[1].jobs.PLD_WAR and bar.slots[1].jobs.PLD_WAR.recasts;
+        return bar.slots[1].profiles and bar.slots[1].profiles.PLD_WAR and bar.slots[1].profiles.PLD_WAR.recasts;
     end
     local names = {};
     for _, rc in ipairs(picked() or {}) do
@@ -489,13 +571,15 @@ do
     eq('auto recasts kept, match added', table.concat(names, ','), 'Flash,Provoke,Sentinel');
     frame('remove a recast', { click = '##jb_rc_1' });
     eq('recast removed', #picked(), 2);
-    hotbar_ui.set_bindings(bindings, hotbars.job_key('NIN', 'WAR'));
-    eq('another job keeps auto recasts', #select(3, hotbar_ui.resolve(bar.slots[1])), 2);
+    hotbar_ui.set_bindings(bindings, hotbars.job_key('WAR', 'WAR'));
+    eq('another job on the same binding has them', #select(3, hotbar_ui.resolve(bar.slots[1])), 2);
+    hotbar_ui.set_bindings(nin, hotbars.job_key('NIN', 'WAR'));
+    eq('another binding keeps auto recasts', select(3, hotbar_ui.resolve(bar.slots[1]))[1].name, 'Provoke');
     hotbar_ui.set_bindings(bindings, hotbars.job_key('PLD', 'WAR'));
     frame('none', { click = '##jb_rc_none' });
     eq('none picked', #picked(), 0);
     frame('auto', { click = '##jb_rc_auto' });
-    eq('auto picked, nothing left', bar.slots[1].jobs, nil);
+    eq('auto picked, nothing left', bar.slots[1].profiles, nil);
 
     frame('more slots', { hold = '##jb_bar_count_up' });
     eq('slot added', #bar.slots, 11);
@@ -514,9 +598,9 @@ do
     eq('label text down', bar.label_text, hotbars.DEFAULT_LABEL_TEXT - 1);
     frame('release');
     bar.label_text = hotbars.MAX_TEXT; -- a two-line label this tall falls back to one line
-    bar.slots[1].jobs = { PLD_WAR = { label = 'Shield Bash' } };
+    bar.slots[1].profiles = { PLD_WAR = { label = 'Shield Bash' } };
     frame('huge label');
-    bar.slots[1].jobs = nil;
+    bar.slots[1].profiles = nil;
     frame('next slot', { hold = '##jb_slot_step_up' });
     eq('slot two picked', hotbars.edit.slot, 2);
     frame('release');
